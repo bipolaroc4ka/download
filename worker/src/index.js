@@ -60,7 +60,6 @@ async function handle(update, env) {
     await tg(env, "sendMessage", { chat_id: chatId, text: `Твой Telegram id: ${userId}` });
     return;
   }
-  // Каждый запуск тратит минуты Actions, поэтому доступ только по белому списку.
   if (!allowed.has(String(userId))) {
     await tg(env, "sendMessage", {
       chat_id: chatId,
@@ -73,7 +72,7 @@ async function handle(update, env) {
       chat_id: chatId,
       text:
         "Пришли ссылку на видео из YouTube, X (Twitter), Instagram или TikTok — пришлю файл.\n" +
-        "Обычно это занимает 30–90 секунд.",
+        "Прогресс скачивания будет отображаться прямо в сообщении.",
     });
     return;
   }
@@ -96,7 +95,7 @@ async function handle(update, env) {
   for (const url of urls) {
     const status = await tg(env, "sendMessage", {
       chat_id: chatId,
-      text: "⏳ Принял, скачиваю…",
+      text: "📥 Ссылка принята.\n⏳ Передаю задачу на запуск…",
       reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
     });
     const statusId = status?.result?.message_id;
@@ -108,7 +107,13 @@ async function handle(update, env) {
       status_id: String(statusId),
       url,
     });
-    if (!ok) {
+    if (ok) {
+      await tg(env, "editMessageText", {
+        chat_id: chatId,
+        message_id: statusId,
+        text: "🚀 Задача передана. Ожидаю запуска загрузки…",
+      });
+    } else {
       await tg(env, "editMessageText", {
         chat_id: chatId,
         message_id: statusId,
@@ -130,7 +135,6 @@ export default {
     } catch {
       return new Response("bad request", { status: 400 });
     }
-    // Отвечаем Telegram сразу, чтобы он не ретраил webhook; работа идёт в фоне.
     ctx.waitUntil(handle(update, env).catch((e) => console.error("handle error", e?.message)));
     return new Response("ok");
   },
