@@ -70,6 +70,7 @@ async function handleCallback(query, env) {
     chat_id: chatId,
     message_id: statusId,
     text: mediaType === "audio" ? "🎵 Запускаю скачивание аудио…" : "🎬 Запускаю скачивание видео…",
+    reply_markup: { inline_keyboard: [] },
   });
 
   const ok = await dispatchWorkflow(env, {
