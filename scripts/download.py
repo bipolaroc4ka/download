@@ -107,6 +107,7 @@ def download(url: str, workdir: str):
         # Prefer separate best video/audio streams, but fall back to a single
         # combined format when YouTube does not expose a compatible pair.
         "format": "bestvideo*+bestaudio/best",
+        "js_runtimes": {"deno": {}},
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True,
