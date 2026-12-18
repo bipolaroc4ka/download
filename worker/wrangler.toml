@@ -1,0 +1,12 @@
+name = "tg-video-bot"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Репозиторий с workflow
+GH_REPO = "bipolaroc4ka/download"
+GH_REF = "main"
+# Telegram ID через запятую (свой ID — команда /id у бота)
+ALLOWED_USER_IDS = ""
+
+# Секреты задаются командой wrangler secret put: BOT_TOKEN, WEBHOOK_SECRET, GH_TOKEN
