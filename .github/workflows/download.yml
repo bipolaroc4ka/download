@@ -1,0 +1,50 @@
+name: download
+
+on:
+  workflow_dispatch:
+    inputs:
+      chat_id:
+        description: Telegram chat id
+        required: true
+      reply_to:
+        description: Message id to reply to
+        required: true
+      status_id:
+        description: Status message id to update
+        required: true
+      url:
+        description: Video URL
+        required: true
+
+# Один чат — одна загрузка за раз, остальные ждут в очереди
+concurrency:
+  group: dl-${{ inputs.chat_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Всегда свежий yt-dlp: площадки часто меняются, кеш тут вреден
+      - name: Install yt-dlp
+        run: pip install -U "yt-dlp[default]" requests
+
+      - name: Download and send
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          COOKIES_TXT: ${{ secrets.COOKIES_TXT }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          REPLY_TO: ${{ inputs.reply_to }}
+          STATUS_ID: ${{ inputs.status_id }}
+          VIDEO_URL: ${{ inputs.url }}
+        run: python scripts/download.py
