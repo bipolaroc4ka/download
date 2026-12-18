@@ -1,4 +1,4 @@
-""""Download a video with yt-dlp and send it to Telegram with live progress."""
+"""Download a video with yt-dlp and send it to Telegram with live progress."""
 import os
 import re
 import shutil
@@ -82,8 +82,8 @@ def progress_hook(data: dict):
     eta = data.get("eta")
     eta_text = f" · осталось ~{max(1, int(eta))} сек." if eta is not None and eta > 0 else ""
     set_status(
-        f"⬇️ Скачиваю видео…\\n"
-        f"{progress_bar(percent)} {percent}%\\n"
+        f"⬇️ Скачиваю видео…\n"
+        f"{progress_bar(percent)} {percent}%\n"
         f"{size_mb:.1f} / {total_mb:.1f} МБ{eta_text}"
     )
     _last_progress_at = now
@@ -128,10 +128,10 @@ def download(url: str, workdir: str):
             info = next(iter(info["entries"]), None) or info
         downloads = info.get("requested_downloads") or []
         candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
-        candidates.append(Path(info.get("_filename", "")))
+        if info.get("_filename"):
+            candidates.append(Path(info["_filename"]))
         path = next((item for item in candidates if item.is_file()), None)
         if path is None:
-            # yt-dlp may update the final filename after merging formats.
             files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
             path = next((item for item in files if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
         if path is None:
@@ -142,7 +142,7 @@ def download(url: str, workdir: str):
 
 
 def send_video(path: Path, info: dict):
-    caption = f"{(info.get('title') or '')[:200]}\\n{URL}".strip()
+    caption = f"{(info.get('title') or '')[:200]}\n{URL}".strip()
     data = {
         "chat_id": CHAT_ID,
         "caption": caption,
@@ -178,9 +178,9 @@ def main() -> int:
         set_status(f"Не удалось уложиться в {MAX_MB} МБ даже в минимальном качестве.")
         return 1
     except yt_dlp.utils.DownloadError as exc:
-        reason = re.sub(r"\\x1b\\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:300]
+        reason = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:300]
         print("download error:", safe(reason))
-        set_status(f"Не получилось скачать:\\n{reason}")
+        set_status(f"Не получилось скачать:\n{reason}")
         return 1
     except Exception as exc:
         print("unexpected error:", type(exc).__name__, safe(str(exc))[:300])
