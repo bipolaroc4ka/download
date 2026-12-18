@@ -134,6 +134,7 @@ async function handle(update, env) {
   }
   const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
   const isAdmin = adminUsers(env).includes(String(userId));
+  console.log("telegram command", { command, userId: String(userId ?? ""), isAdmin, hasUsersBinding: Boolean(env.USERS), chatType: msg.chat?.type });
 
   if (["/adduser", "/removeuser", "/users"].includes(command)) {
     if (!isAdmin) {
