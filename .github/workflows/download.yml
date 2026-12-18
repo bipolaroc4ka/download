@@ -35,6 +35,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       # Всегда свежий yt-dlp: площадки часто меняются, кеш тут вреден
       - name: Install yt-dlp
         run: pip install -U "yt-dlp[default]" requests
