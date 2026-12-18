@@ -132,7 +132,7 @@ async function handle(update, env) {
     await tg(env, "sendMessage", { chat_id: chatId, text: `Твой Telegram id: ${userId}` });
     return;
   }
-  const command = text.split(/\\s+/)[0].split("@")[0].toLowerCase();
+  const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
   const isAdmin = adminUsers(env).includes(String(userId));
 
   if (["/adduser", "/removeuser", "/users"].includes(command)) {
@@ -151,12 +151,12 @@ async function handle(update, env) {
       const users = await allUsers(env);
       await tg(env, "sendMessage", {
         chat_id: chatId,
-        text: users.length ? "Пользователи с доступом:\\n" + users.map((id) => "• " + id).join("\\n") : "Список пользователей пуст.",
+        text: users.length ? "Пользователи с доступом:\\n" + users.map((id) => "• " + id).join("\n") : "Список пользователей пуст.",
       });
       return;
     }
-    const targetId = text.split(/\\s+/)[1]?.trim();
-    if (!targetId || !/^\\d{5,20}$/.test(targetId)) {
+    const targetId = text.split(/\s+/)[1]?.trim();
+    if (!targetId || !/^\d{5,20}$/.test(targetId)) {
       await tg(env, "sendMessage", {
         chat_id: chatId,
         text: command === "/adduser" ? "Формат: /adduser 123456789" : "Формат: /removeuser 123456789",
