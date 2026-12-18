@@ -16,6 +16,7 @@ CHAT_ID = os.environ["CHAT_ID"]
 REPLY_TO = int(os.environ["REPLY_TO"])
 STATUS_ID = int(os.environ["STATUS_ID"])
 URL = os.environ["VIDEO_URL"]
+MEDIA_TYPE = os.getenv("MEDIA_TYPE", "video").lower()
 COOKIES = os.environ.get("COOKIES_TXT", "")
 
 MAX_MB = int(os.getenv("MAX_FILE_MB", "50"))
@@ -102,13 +103,17 @@ def download(url: str, workdir: str):
         cookie_path = Path(workdir) / "cookies.txt"
         cookie_path.write_text(COOKIES)
 
+    is_audio = MEDIA_TYPE == "audio"
     opts = {
         "outtmpl": f"{workdir}/%(id)s.%(ext)s",
-        # Prefer separate best video/audio streams, but fall back to a single
-        # combined format when YouTube does not expose a compatible pair.
-        "format": "bestvideo*+bestaudio/best",
+        "format": "bestaudio/best" if is_audio else "bestvideo*+bestaudio/best",
         "js_runtimes": {"deno": {}},
         "merge_output_format": "mp4",
+        "postprocessors": ([{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "192",
+        }] if is_audio else []),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -131,10 +136,12 @@ def download(url: str, workdir: str):
         candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
         if info.get("_filename"):
             candidates.append(Path(info["_filename"]))
-        path = next((item for item in candidates if item.is_file()), None)
-        if path is None:
-            files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
-            path = next((item for item in files if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
+        files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
+        if is_audio:
+            candidates = [item for item in files if item.suffix.lower() == ".mp3"] + candidates
+        else:
+            candidates += files
+        path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
         if path is None:
             raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
         if path.stat().st_size > max_bytes:
@@ -142,22 +149,35 @@ def download(url: str, workdir: str):
         return path, info
 
 
-def send_video(path: Path, info: dict):
-    caption = f"{(info.get('title') or '')[:200]}\n{URL}".strip()
-    data = {
-        "chat_id": CHAT_ID,
-        "caption": caption,
-        "supports_streaming": "true",
-        "reply_parameters": f'{{"message_id": {REPLY_TO}, "allow_sending_without_reply": true}}',
-    }
-    for key in ("duration", "width", "height"):
-        if info.get(key):
-            data[key] = str(int(info[key]))
-    set_status("📤 Видео скачано. Отправляю в Telegram…")
+def send_media(path: Path, info: dict):
+    caption = f"{(info.get('title') or '')[:180]}\n{URL}".strip()
+    reply = f'{{"message_id": {REPLY_TO}, "allow_sending_without_reply": true}}'
+    if MEDIA_TYPE == "audio":
+        data = {
+            "chat_id": CHAT_ID,
+            "caption": caption,
+            "title": (info.get("title") or "Audio")[:64],
+            "performer": (info.get("artist") or info.get("uploader") or "")[:64],
+            "reply_parameters": reply,
+        }
+        method, field, status = "sendAudio", "audio", "📤 MP3 готов. Отправляю в Telegram…"
+    else:
+        data = {
+            "chat_id": CHAT_ID,
+            "caption": caption,
+            "supports_streaming": "true",
+            "reply_parameters": reply,
+        }
+        for key in ("duration", "width", "height"):
+            if info.get(key):
+                data[key] = str(int(info[key]))
+        method, field, status = "sendVideo", "video", "📤 Видео скачано. Отправляю в Telegram…"
+
+    set_status(status)
     with open(path, "rb") as file:
-        response = requests.post(f"{API}/sendVideo", data=data, files={"video": file}, timeout=900)
+        response = requests.post(f"{API}/{method}", data=data, files={field: file}, timeout=900)
     if not response.ok:
-        raise RuntimeError(f"telegram sendVideo {response.status_code}: {response.text[:200]}")
+        raise RuntimeError(f"telegram {method} {response.status_code}: {response.text[:200]}")
 
 
 def main() -> int:
@@ -172,7 +192,7 @@ def main() -> int:
     try:
         set_status("🔎 Получаю информацию о видео…")
         path, info = download(URL, workdir)
-        send_video(path, info)
+        send_media(path, info)
         tg("deleteMessage", chat_id=CHAT_ID, message_id=STATUS_ID)
         return 0
     except TooBig:
