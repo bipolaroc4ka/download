@@ -7,6 +7,11 @@ compatibility_date = "2025-01-01"
 GH_REPO = "bipolaroc4ka/download"
 GH_REF = "main"
 # Telegram ID через запятую (свой ID — команда /id у бота)
-ALLOWED_USER_IDS = ""
+ALLOWED_USER_IDS = "5573675704"
+ADMIN_USER_IDS = "5573675704"
+
+[[kv_namespaces]]
+binding = "USERS"
+id = "faad90d7937147278ec945eb1d66e590"
 
 # Секреты задаются командой wrangler secret put: BOT_TOKEN, WEBHOOK_SECRET, GH_TOKEN
