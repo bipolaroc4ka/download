@@ -15,6 +15,10 @@ on:
       url:
         description: Video URL
         required: true
+      media_type:
+        description: Output type (video or audio)
+        required: false
+        default: video
 
 # Один чат — одна загрузка за раз, остальные ждут в очереди
 concurrency:
@@ -56,4 +60,5 @@ jobs:
           REPLY_TO: ${{ inputs.reply_to }}
           STATUS_ID: ${{ inputs.status_id }}
           VIDEO_URL: ${{ inputs.url }}
+          MEDIA_TYPE: ${{ inputs.media_type }}
         run: python scripts/download.py
