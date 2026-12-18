@@ -1,9 +1,10 @@
-"""Запускается в GitHub Actions: скачивает видео через yt-dlp и отправляет его в Telegram."""
+"""Download a video with yt-dlp and send it to Telegram with live progress."""
 import os
 import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,12 +18,13 @@ STATUS_ID = int(os.environ["STATUS_ID"])
 URL = os.environ["VIDEO_URL"]
 COOKIES = os.environ.get("COOKIES_TXT", "")
 
-MAX_MB = int(os.getenv("MAX_FILE_MB", "50"))  # лимит облачного Bot API
+MAX_MB = int(os.getenv("MAX_FILE_MB", "50"))
 MAX_MIN = int(os.getenv("MAX_DURATION_MIN", "30"))
 HOSTS = ("youtube.com", "youtu.be", "twitter.com", "x.com", "instagram.com", "tiktok.com")
 HEIGHTS = (1080, 720, 480, 360)
-
 API = f"https://api.telegram.org/bot{TOKEN}"
+_last_progress_at = 0.0
+_last_progress_percent = -10
 
 
 class TooBig(Exception):
@@ -35,9 +37,12 @@ def safe(text: str) -> str:
 
 def tg(method: str, **payload):
     try:
-        return requests.post(f"{API}/{method}", json=payload, timeout=60)
-    except requests.RequestException as e:
-        print("telegram request failed:", type(e).__name__)
+        response = requests.post(f"{API}/{method}", json=payload, timeout=30)
+        if not response.ok:
+            print(f"telegram {method} failed: HTTP {response.status_code}")
+        return response
+    except requests.RequestException as exc:
+        print("telegram request failed:", type(exc).__name__)
         return None
 
 
@@ -45,9 +50,50 @@ def set_status(text: str):
     tg("editMessageText", chat_id=CHAT_ID, message_id=STATUS_ID, text=text)
 
 
+def progress_bar(percent: int, width: int = 10) -> str:
+    filled = round(width * percent / 100)
+    return "▓" * filled + "░" * (width - filled)
+
+
+def progress_hook(data: dict):
+    global _last_progress_at, _last_progress_percent
+    state = data.get("status")
+    if state == "finished":
+        set_status("🧩 Скачивание завершено. Обрабатываю видео…")
+        return
+    if state != "downloading":
+        return
+
+    total = data.get("total_bytes") or data.get("total_bytes_estimate")
+    downloaded = data.get("downloaded_bytes") or 0
+    if not total:
+        now = time.monotonic()
+        if now - _last_progress_at >= 5:
+            set_status("⬇️ Скачиваю видео…")
+            _last_progress_at = now
+        return
+
+    percent = max(0, min(100, int(downloaded * 100 / total)))
+    now = time.monotonic()
+    if percent < 100 and now - _last_progress_at < 3 and percent - _last_progress_percent < 5:
+        return
+
+    size_mb = downloaded / (1024 * 1024)
+    total_mb = total / (1024 * 1024)
+    eta = data.get("eta")
+    eta_text = f" · осталось ~{max(1, int(eta))} сек." if eta is not None and eta > 0 else ""
+    set_status(
+        f"⬇️ Скачиваю видео…\n"
+        f"{progress_bar(percent)} {percent}%\n"
+        f"{size_mb:.1f} / {total_mb:.1f} МБ{eta_text}"
+    )
+    _last_progress_at = now
+    _last_progress_percent = percent
+
+
 def supported(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
-    return any(host == h or host.endswith("." + h) for h in HOSTS)
+    return any(host == item or host.endswith("." + item) for item in HOSTS)
 
 
 def download(url: str, workdir: str):
@@ -69,6 +115,7 @@ def download(url: str, workdir: str):
             "socket_timeout": 30,
             "retries": 3,
             "max_filesize": max_bytes,
+            "progress_hooks": [progress_hook],
             "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
         }
         if cookie_path:
@@ -85,7 +132,7 @@ def download(url: str, workdir: str):
             if path and path.exists():
                 if path.stat().st_size <= max_bytes:
                     return path, info
-                path.unlink(missing_ok=True)  # не влезло — пробуем качество ниже
+                path.unlink(missing_ok=True)
     raise TooBig(last_title)
 
 
@@ -100,10 +147,11 @@ def send_video(path: Path, info: dict):
     for key in ("duration", "width", "height"):
         if info.get(key):
             data[key] = str(int(info[key]))
-    with open(path, "rb") as f:
-        r = requests.post(f"{API}/sendVideo", data=data, files={"video": f}, timeout=900)
-    if not r.ok:
-        raise RuntimeError(f"telegram sendVideo {r.status_code}: {r.text[:200]}")
+    set_status("📤 Видео скачано. Отправляю в Telegram…")
+    with open(path, "rb") as file:
+        response = requests.post(f"{API}/sendVideo", data=data, files={"video": file}, timeout=900)
+    if not response.ok:
+        raise RuntimeError(f"telegram sendVideo {response.status_code}: {response.text[:200]}")
 
 
 def main() -> int:
@@ -113,23 +161,24 @@ def main() -> int:
     if not supported(URL):
         set_status("Ссылка не поддерживается.")
         return 1
+
     workdir = tempfile.mkdtemp(prefix="dl_")
     try:
+        set_status("🔎 Получаю информацию о видео…")
         path, info = download(URL, workdir)
-        set_status("📤 Отправляю…")
         send_video(path, info)
         tg("deleteMessage", chat_id=CHAT_ID, message_id=STATUS_ID)
         return 0
     except TooBig:
         set_status(f"Не удалось уложиться в {MAX_MB} МБ даже в минимальном качестве.")
         return 1
-    except yt_dlp.utils.DownloadError as e:
-        reason = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")[:300]
+    except yt_dlp.utils.DownloadError as exc:
+        reason = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:300]
         print("download error:", safe(reason))
         set_status(f"Не получилось скачать:\n{reason}")
         return 1
-    except Exception as e:
-        print("unexpected error:", type(e).__name__, safe(str(e))[:300])
+    except Exception as exc:
+        print("unexpected error:", type(exc).__name__, safe(str(exc))[:300])
         set_status("Что-то пошло не так. Попробуй позже.")
         return 1
     finally:
