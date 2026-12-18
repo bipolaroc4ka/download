@@ -45,7 +45,55 @@ async function dispatchWorkflow(env, inputs) {
   return true;
 }
 
+async function handleCallback(query, env) {
+  const userId = query.from?.id;
+  const allowed = new Set((env.ALLOWED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean));
+  if (!allowed.has(String(userId))) {
+    await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Нет доступа", show_alert: true });
+    return;
+  }
+
+  const message = query.message;
+  const chatId = message?.chat?.id;
+  const statusId = message?.message_id;
+  const replyTo = message?.reply_to_message?.message_id;
+  const url = (message?.text?.match(URL_RE) || [])[0]?.replace(/[.,)]+$/, "");
+  const mediaType = query.data === "dl:audio" ? "audio" : query.data === "dl:video" ? "video" : null;
+
+  if (!chatId || !statusId || !replyTo || !url || !mediaType || !isSupported(url)) {
+    await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Не удалось определить ссылку или формат", show_alert: true });
+    return;
+  }
+
+  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: mediaType === "audio" ? "Готовлю аудио…" : "Готовлю видео…" });
+  await tg(env, "editMessageText", {
+    chat_id: chatId,
+    message_id: statusId,
+    text: mediaType === "audio" ? "🎵 Запускаю скачивание аудио…" : "🎬 Запускаю скачивание видео…",
+  });
+
+  const ok = await dispatchWorkflow(env, {
+    chat_id: String(chatId),
+    reply_to: String(replyTo),
+    status_id: String(statusId),
+    url,
+    media_type: mediaType,
+  });
+  await tg(env, "editMessageText", {
+    chat_id: chatId,
+    message_id: statusId,
+    text: ok
+      ? (mediaType === "audio" ? "🎵 Задача на скачивание аудио запущена…" : "🎬 Задача на скачивание видео запущена…")
+      : "Не удалось запустить загрузку. Проверь GH_TOKEN и GH_REPO в настройках Worker.",
+  });
+}
+
 async function handle(update, env) {
+  if (update.callback_query) {
+    await handleCallback(update.callback_query, env);
+    return;
+  }
+
   const msg = update.message;
   if (!msg || typeof msg.text !== "string") return;
 
@@ -71,8 +119,8 @@ async function handle(update, env) {
     await tg(env, "sendMessage", {
       chat_id: chatId,
       text:
-        "Пришли ссылку на видео из YouTube, X (Twitter), Instagram или TikTok — пришлю файл.\n" +
-        "Прогресс скачивания будет отображаться прямо в сообщении.",
+        "Пришли ссылку на видео из YouTube, X (Twitter), Instagram или TikTok.\n" +
+        "Для YouTube можно выбрать видео или аудио (MP3).",
     });
     return;
   }
@@ -93,6 +141,23 @@ async function handle(update, env) {
   }
 
   for (const url of urls) {
+    const hostname = new URL(url).hostname.toLowerCase();
+    const isYouTube = hostname === "youtube.com" || hostname.endsWith(".youtube.com") || hostname === "youtu.be";
+    if (isYouTube) {
+      await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: `Выбери, что скачать:\n${url}`,
+        reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+        reply_markup: {
+          inline_keyboard: [[
+            { text: "🎬 Видео", callback_data: "dl:video" },
+            { text: "🎵 Аудио MP3", callback_data: "dl:audio" },
+          ]],
+        },
+      });
+      continue;
+    }
+
     const status = await tg(env, "sendMessage", {
       chat_id: chatId,
       text: "📥 Ссылка принята.\n⏳ Передаю задачу на запуск…",
@@ -106,23 +171,17 @@ async function handle(update, env) {
       reply_to: String(msg.message_id),
       status_id: String(statusId),
       url,
+      media_type: "video",
     });
-    if (ok) {
-      await tg(env, "editMessageText", {
-        chat_id: chatId,
-        message_id: statusId,
-        text: "🚀 Задача передана. Ожидаю запуска загрузки…",
-      });
-    } else {
-      await tg(env, "editMessageText", {
-        chat_id: chatId,
-        message_id: statusId,
-        text: "Не удалось запустить загрузку. Проверь GH_TOKEN и GH_REPO в настройках Worker.",
-      });
-    }
+    await tg(env, "editMessageText", {
+      chat_id: chatId,
+      message_id: statusId,
+      text: ok
+        ? "🚀 Задача передана. Ожидаю запуска загрузки…"
+        : "Не удалось запустить загрузку. Проверь GH_TOKEN и GH_REPO в настройках Worker.",
+    });
   }
 }
-
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") return new Response("ok");
