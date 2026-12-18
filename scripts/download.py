@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import requests
 import yt_dlp
 
-TOKEN = os.environ["BOT_TOKEN"]
+TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 CHAT_ID = os.environ["CHAT_ID"]
 REPLY_TO = int(os.environ["REPLY_TO"])
 STATUS_ID = int(os.environ["STATUS_ID"])
@@ -30,7 +30,7 @@ class TooBig(Exception):
 
 
 def safe(text: str) -> str:
-    return text.replace(TOKEN, "***")
+    return text.replace(TOKEN, "***") if TOKEN else text
 
 
 def tg(method: str, **payload):
@@ -107,9 +107,12 @@ def send_video(path: Path, info: dict):
 
 
 def main() -> int:
+    if not TOKEN:
+        print("configuration error: GitHub Actions secret BOT_TOKEN is missing or empty")
+        return 1
     if not supported(URL):
         set_status("Ссылка не поддерживается.")
-        return 0
+        return 1
     workdir = tempfile.mkdtemp(prefix="dl_")
     try:
         path, info = download(URL, workdir)
@@ -119,12 +122,12 @@ def main() -> int:
         return 0
     except TooBig:
         set_status(f"Не удалось уложиться в {MAX_MB} МБ даже в минимальном качестве.")
-        return 0
+        return 1
     except yt_dlp.utils.DownloadError as e:
         reason = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")[:300]
         print("download error:", safe(reason))
         set_status(f"Не получилось скачать:\n{reason}")
-        return 0
+        return 1
     except Exception as e:
         print("unexpected error:", type(e).__name__, safe(str(e))[:300])
         set_status("Что-то пошло не так. Попробуй позже.")
