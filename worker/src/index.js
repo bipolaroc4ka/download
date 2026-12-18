@@ -45,10 +45,37 @@ async function dispatchWorkflow(env, inputs) {
   return true;
 }
 
+function staticUsers(env) {
+  return (env.ALLOWED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function adminUsers(env) {
+  const configured = (env.ADMIN_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return configured.length ? configured : staticUsers(env).slice(0, 1);
+}
+
+async function dynamicUsers(env) {
+  if (!env.USERS) return [];
+  try {
+    const value = await env.USERS.get("allowed_users", "json");
+    return Array.isArray(value) ? value.map(String) : [];
+  } catch (e) {
+    console.error("users KV read failed", e?.message);
+    return [];
+  }
+}
+
+async function allUsers(env) {
+  return [...new Set([...staticUsers(env), ...(await dynamicUsers(env))])];
+}
+
+async function isAllowed(env, userId) {
+  return (await allUsers(env)).includes(String(userId));
+}
+
 async function handleCallback(query, env) {
   const userId = query.from?.id;
-  const allowed = new Set((env.ALLOWED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean));
-  if (!allowed.has(String(userId))) {
+  if (!(await isAllowed(env, userId))) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Нет доступа", show_alert: true });
     return;
   }
@@ -101,15 +128,67 @@ async function handle(update, env) {
   const chatId = msg.chat.id;
   const userId = msg.from?.id;
   const text = msg.text.trim();
-  const allowed = new Set(
-    (env.ALLOWED_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
-  );
-
   if (text.startsWith("/id")) {
     await tg(env, "sendMessage", { chat_id: chatId, text: `Твой Telegram id: ${userId}` });
     return;
   }
-  if (!allowed.has(String(userId))) {
+  const command = text.split(/\\s+/)[0].split("@")[0].toLowerCase();
+  const isAdmin = adminUsers(env).includes(String(userId));
+
+  if (["/adduser", "/removeuser", "/users"].includes(command)) {
+    if (!isAdmin) {
+      await tg(env, "sendMessage", { chat_id: chatId, text: "Эта команда доступна только владельцу бота." });
+      return;
+    }
+    if (!env.USERS) {
+      await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: "Хранилище пользователей ещё не подключено. Добавь KV binding с именем USERS в настройках Cloudflare Worker.",
+      });
+      return;
+    }
+    if (command === "/users") {
+      const users = await allUsers(env);
+      await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: users.length ? "Пользователи с доступом:\\n" + users.map((id) => "• " + id).join("\\n") : "Список пользователей пуст.",
+      });
+      return;
+    }
+    const targetId = text.split(/\\s+/)[1]?.trim();
+    if (!targetId || !/^\\d{5,20}$/.test(targetId)) {
+      await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: command === "/adduser" ? "Формат: /adduser 123456789" : "Формат: /removeuser 123456789",
+      });
+      return;
+    }
+    if (adminUsers(env).includes(targetId)) {
+      await tg(env, "sendMessage", { chat_id: chatId, text: "Нельзя изменять доступ владельца." });
+      return;
+    }
+    const users = await allUsers(env);
+    if (command === "/adduser") {
+      if (users.includes(targetId)) {
+        await tg(env, "sendMessage", { chat_id: chatId, text: "Этот пользователь уже имеет доступ." });
+        return;
+      }
+      const updated = [...new Set([...users, targetId])];
+      await env.USERS.put("allowed_users", JSON.stringify(updated));
+      await tg(env, "sendMessage", { chat_id: chatId, text: `Пользователь ${targetId} добавлен. Всего пользователей: ${updated.length}.` });
+      return;
+    }
+    if (!users.includes(targetId)) {
+      await tg(env, "sendMessage", { chat_id: chatId, text: "Пользователь не найден в списке." });
+      return;
+    }
+    const updated = users.filter((id) => id !== targetId);
+    await env.USERS.put("allowed_users", JSON.stringify(updated));
+    await tg(env, "sendMessage", { chat_id: chatId, text: `Доступ пользователя ${targetId} удалён.` });
+    return;
+  }
+
+  if (!(await isAllowed(env, userId))) {
     await tg(env, "sendMessage", {
       chat_id: chatId,
       text: `Нет доступа. Твой id: ${userId} — передай его владельцу бота.`,
