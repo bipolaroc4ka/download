@@ -1,4 +1,4 @@
-"""Download a video with yt-dlp and send it to Telegram with live progress."""
+""""Download a video with yt-dlp and send it to Telegram with live progress."""
 import os
 import re
 import shutil
@@ -21,7 +21,6 @@ COOKIES = os.environ.get("COOKIES_TXT", "")
 MAX_MB = int(os.getenv("MAX_FILE_MB", "50"))
 MAX_MIN = int(os.getenv("MAX_DURATION_MIN", "30"))
 HOSTS = ("youtube.com", "youtu.be", "twitter.com", "x.com", "instagram.com", "tiktok.com")
-HEIGHTS = (1080, 720, 480, 360)
 API = f"https://api.telegram.org/bot{TOKEN}"
 _last_progress_at = 0.0
 _last_progress_percent = -10
@@ -83,8 +82,8 @@ def progress_hook(data: dict):
     eta = data.get("eta")
     eta_text = f" · осталось ~{max(1, int(eta))} сек." if eta is not None and eta > 0 else ""
     set_status(
-        f"⬇️ Скачиваю видео…\n"
-        f"{progress_bar(percent)} {percent}%\n"
+        f"⬇️ Скачиваю видео…\\n"
+        f"{progress_bar(percent)} {percent}%\\n"
         f"{size_mb:.1f} / {total_mb:.1f} МБ{eta_text}"
     )
     _last_progress_at = now
@@ -102,42 +101,48 @@ def download(url: str, workdir: str):
     if COOKIES.strip():
         cookie_path = Path(workdir) / "cookies.txt"
         cookie_path.write_text(COOKIES)
-    last_title = ""
 
-    for height in HEIGHTS:
-        opts = {
-            "outtmpl": f"{workdir}/%(id)s.%(ext)s",
-            "format": f"bv*[height<={height}]+ba/b[height<={height}]/b",
-            "merge_output_format": "mp4",
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "socket_timeout": 30,
-            "retries": 3,
-            "max_filesize": max_bytes,
-            "progress_hooks": [progress_hook],
-            "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
-        }
-        if cookie_path:
-            opts["cookiefile"] = str(cookie_path)
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            if info is None:
-                raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
-            if "entries" in info:
-                info = next(iter(info["entries"]), None) or info
-            last_title = info.get("title", "")
-            downloads = info.get("requested_downloads") or []
-            path = Path(downloads[0]["filepath"]) if downloads else None
-            if path and path.exists():
-                if path.stat().st_size <= max_bytes:
-                    return path, info
-                path.unlink(missing_ok=True)
-    raise TooBig(last_title)
+    opts = {
+        "outtmpl": f"{workdir}/%(id)s.%(ext)s",
+        # Prefer separate best video/audio streams, but fall back to a single
+        # combined format when YouTube does not expose a compatible pair.
+        "format": "bestvideo*+bestaudio/best",
+        "merge_output_format": "mp4",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 30,
+        "retries": 3,
+        "max_filesize": max_bytes,
+        "progress_hooks": [progress_hook],
+        "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
+    }
+    if cookie_path:
+        opts["cookiefile"] = str(cookie_path)
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        if info is None:
+            raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
+        if "entries" in info:
+            info = next(iter(info["entries"]), None) or info
+        downloads = info.get("requested_downloads") or []
+        candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
+        candidates.append(Path(info.get("_filename", "")))
+        path = next((item for item in candidates if item.is_file()), None)
+        if path is None:
+            # yt-dlp may update the final filename after merging formats.
+            files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
+            path = next((item for item in files if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
+        if path is None:
+            raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+        if path.stat().st_size > max_bytes:
+            raise TooBig(info.get("title", ""))
+        return path, info
 
 
 def send_video(path: Path, info: dict):
-    caption = f"{(info.get('title') or '')[:200]}\n{URL}".strip()
+    caption = f"{(info.get('title') or '')[:200]}\\n{URL}".strip()
     data = {
         "chat_id": CHAT_ID,
         "caption": caption,
@@ -173,9 +178,9 @@ def main() -> int:
         set_status(f"Не удалось уложиться в {MAX_MB} МБ даже в минимальном качестве.")
         return 1
     except yt_dlp.utils.DownloadError as exc:
-        reason = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:300]
+        reason = re.sub(r"\\x1b\\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "")[:300]
         print("download error:", safe(reason))
-        set_status(f"Не получилось скачать:\n{reason}")
+        set_status(f"Не получилось скачать:\\n{reason}")
         return 1
     except Exception as exc:
         print("unexpected error:", type(exc).__name__, safe(str(exc))[:300])
