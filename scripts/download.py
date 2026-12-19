@@ -105,7 +105,7 @@ def valid_cookie_file(value: str) -> bool:
     for line in value.splitlines():
         if not line or line.startswith("#"):
             continue
-        fields = line.split("\\t")
+        fields = line.split("\t")
         domain = fields[0].replace("#HttpOnly_", "")
         if len(fields) >= 7 and domain.lower().lstrip(".").endswith("youtube.com"):
             return True
