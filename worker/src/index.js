@@ -145,16 +145,16 @@ async function decryptCookies(env, record) {
 function validCookieFile(value) {
   if (typeof value !== "string" || value.length <= 100 || value.length >= 2_000_000) return false;
   if (!(value.includes("# Netscape HTTP Cookie File") || value.includes("# HTTP Cookie File"))) return false;
-  return value.split(/\\r?\\n/).some((line) => {
+  return value.split(/\r?\n/).some((line) => {
     if (!line || line.startsWith("#")) return false;
-    const fields = line.split("\\t");
+    const fields = line.split("\t");
     const domain = fields[0].replace(/^#HttpOnly_/i, "");
     return fields.length >= 7 && /(^|\\.)youtube\\.com$/i.test(domain);
   });
 }
 function authorizedCookieRequest(request, env) {
   const expected = env.COOKIE_ACCESS_TOKEN || "";
-  const supplied = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+  const supplied = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   return expected.length >= 32 && supplied === expected;
 }
 async function handleInternalCookies(request, env) {
@@ -270,7 +270,7 @@ async function handle(update, env) {
       const users = await allUsers(env);
       await tg(env, "sendMessage", {
         chat_id: chatId,
-        text: users.length ? "Пользователи с доступом:\\n" + users.map((id) => "• " + id).join("\n") : "Список пользователей пуст.",
+        text: users.length ? "Пользователи с доступом:\n" + users.map((id) => "• " + id).join("\n") : "Список пользователей пуст.",
       });
       return;
     }
