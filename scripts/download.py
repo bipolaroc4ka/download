@@ -17,7 +17,7 @@ REPLY_TO = int(os.environ["REPLY_TO"])
 STATUS_ID = int(os.environ["STATUS_ID"])
 URL = os.environ["VIDEO_URL"]
 MEDIA_TYPE = os.getenv("MEDIA_TYPE", "video").lower()
-COOKIES = os.environ.get("COOKIES_TXT", "")
+COOKIES_URL = os.environ.get("COOKIES_URL", "").strip()\nCOOKIE_ACCESS_TOKEN = os.environ.get("COOKIE_ACCESS_TOKEN", "").strip()
 
 MAX_MB = int(os.getenv("MAX_FILE_MB", "50"))
 MAX_MIN = int(os.getenv("MAX_DURATION_MIN", "30"))
