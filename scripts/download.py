@@ -97,12 +97,60 @@ def supported(url: str) -> bool:
     return any(host == item or host.endswith("." + item) for item in HOSTS)
 
 
+def valid_cookie_file(value: str) -> bool:
+    if len(value) <= 100 or len(value) >= 2_000_000:
+        return False
+    if "# Netscape HTTP Cookie File" not in value and "# HTTP Cookie File" not in value:
+        return False
+    for line in value.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\\t")
+        domain = fields[0].replace("#HttpOnly_", "")
+        if len(fields) >= 7 and domain.lower().lstrip(".").endswith("youtube.com"):
+            return True
+    return False
+
+
+def fetch_cookies() -> str:
+    if not COOKIES_URL or not COOKIE_ACCESS_TOKEN:
+        raise RuntimeError("COOKIE_ACCESS_TOKEN or COOKIES_URL is not configured")
+    response = requests.get(COOKIES_URL, headers={"Authorization": f"Bearer {COOKIE_ACCESS_TOKEN}"}, timeout=30)
+    if response.status_code != 200:
+        raise RuntimeError(f"Cookie service returned HTTP {response.status_code}")
+    cookies = response.text
+    if not valid_cookie_file(cookies):
+        raise RuntimeError("Cookie service returned an invalid cookies.txt")
+    return cookies
+
+
+def save_cookies(cookies: str) -> bool:
+    if not valid_cookie_file(cookies):
+        print("cookie update skipped: resulting cookie file failed validation")
+        return False
+    response = requests.post(
+        COOKIES_URL,
+        data=cookies.encode("utf-8"),
+        headers={"Authorization": f"Bearer {COOKIE_ACCESS_TOKEN}", "Content-Type": "text/plain; charset=utf-8"},
+        timeout=30,
+    )
+    if response.status_code != 200:
+        print(f"cookie update failed: HTTP {response.status_code}")
+        return False
+    print("cookie jar updated in secure storage")
+    return True
+
+
 def download(url: str, workdir: str):
     max_bytes = MAX_MB * 1024 * 1024
     cookie_path = None
-    if COOKIES.strip():
+    original_cookies = None
+    host = (urlparse(url).hostname or "").lower()
+    is_youtube = host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+    if is_youtube:
+        original_cookies = fetch_cookies()
         cookie_path = Path(workdir) / "cookies.txt"
-        cookie_path.write_text(COOKIES)
+        cookie_path.write_text(original_cookies, encoding="utf-8")
 
     is_audio = MEDIA_TYPE == "audio"
     opts = {
@@ -127,27 +175,36 @@ def download(url: str, workdir: str):
     if cookie_path:
         opts["cookiefile"] = str(cookie_path)
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        if info is None:
-            raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
-        if "entries" in info:
-            info = next(iter(info["entries"]), None) or info
-        downloads = info.get("requested_downloads") or []
-        candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
-        if info.get("_filename"):
-            candidates.append(Path(info["_filename"]))
-        files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
-        if is_audio:
-            candidates = [item for item in files if item.suffix.lower() == ".mp3"] + candidates
-        else:
-            candidates += files
-        path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
-        if path is None:
-            raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
-        if path.stat().st_size > max_bytes:
-            raise TooBig(info.get("title", ""))
-        return path, info
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if info is None:
+                raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
+            if "entries" in info:
+                info = next(iter(info["entries"]), None) or info
+            downloads = info.get("requested_downloads") or []
+            candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
+            if info.get("_filename"):
+                candidates.append(Path(info["_filename"]))
+            files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
+            if is_audio:
+                candidates = [item for item in files if item.suffix.lower() == ".mp3"] + candidates
+            else:
+                candidates += files
+            path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
+            if path is None:
+                raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+            if path.stat().st_size > max_bytes:
+                raise TooBig(info.get("title", ""))
+    finally:
+        if cookie_path and original_cookies is not None and cookie_path.exists():
+            try:
+                updated_cookies = cookie_path.read_text(encoding="utf-8")
+                if updated_cookies != original_cookies:
+                    save_cookies(updated_cookies)
+            except (OSError, UnicodeError) as exc:
+                print("cookie update skipped:", type(exc).__name__)
+    return path, info
 
 
 def send_media(path: Path, info: dict):
