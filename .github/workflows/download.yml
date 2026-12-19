@@ -55,7 +55,7 @@ jobs:
       - name: Download and send
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          COOKIES_TXT: ${{ secrets.COOKIES_TXT }}
+          COOKIE_ACCESS_TOKEN: ${{ secrets.COOKIE_ACCESS_TOKEN }}\n          COOKIES_URL: https://tg-video-bot.isychev10.workers.dev/internal/cookies
           CHAT_ID: ${{ inputs.chat_id }}
           REPLY_TO: ${{ inputs.reply_to }}
           STATUS_ID: ${{ inputs.status_id }}
