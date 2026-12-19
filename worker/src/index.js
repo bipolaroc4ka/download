@@ -149,7 +149,7 @@ function validCookieFile(value) {
     if (!line || line.startsWith("#")) return false;
     const fields = line.split("\t");
     const domain = fields[0].replace(/^#HttpOnly_/i, "");
-    return fields.length >= 7 && /(^|\\.)youtube\\.com$/i.test(domain);
+    return fields.length >= 7 && /(^|\.)youtube\.com$/i.test(domain);
   });
 }
 function authorizedCookieRequest(request, env) {
