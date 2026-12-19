@@ -143,10 +143,52 @@ async function decryptCookies(env, record) {
   return new TextDecoder().decode(plain);
 }
 function validCookieFile(value) {
-  return value.length > 100 && value.length < 2_000_000 &&
-    (value.includes("# Netscape HTTP Cookie File") || value.includes("# HTTP Cookie File")) &&
-    value.split(/\r?\n/).some(line => !line.startsWith("#") && line.split("\t").length >= 7);
+  if (typeof value !== "string" || value.length <= 100 || value.length >= 2_000_000) return false;
+  if (!(value.includes("# Netscape HTTP Cookie File") || value.includes("# HTTP Cookie File"))) return false;
+  return value.split(/\\r?\\n/).some((line) => {
+    if (!line || line.startsWith("#")) return false;
+    const fields = line.split("\\t");
+    const domain = fields[0].replace(/^#HttpOnly_/i, "");
+    return fields.length >= 7 && /(^|\\.)youtube\\.com$/i.test(domain);
+  });
 }
+function authorizedCookieRequest(request, env) {
+  const expected = env.COOKIE_ACCESS_TOKEN || "";
+  const supplied = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+  return expected.length >= 32 && supplied === expected;
+}
+async function handleInternalCookies(request, env) {
+  if (!authorizedCookieRequest(request, env)) return new Response("unauthorized", { status: 401 });
+  if (!env.USERS) return new Response("cookie storage unavailable", { status: 503 });
+  if (request.method === "GET") {
+    const record = await env.USERS.get("youtube_cookies_v1");
+    if (!record) return new Response("cookies not configured", { status: 404 });
+    try {
+      const cookies = await decryptCookies(env, record);
+      if (!validCookieFile(cookies)) return new Response("stored cookies invalid", { status: 500 });
+      return new Response(cookies, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    } catch (error) {
+      console.error("cookie decrypt failed", error?.message);
+      return new Response("cookie storage error", { status: 500 });
+    }
+  }
+  if (request.method === "POST") {
+    const cookies = await request.text();
+    if (!validCookieFile(cookies)) return new Response("invalid cookie file", { status: 400 });
+    try {
+      const encrypted = await encryptCookies(env, cookies);
+      const updated = new Date().toISOString();
+      await env.USERS.put("youtube_cookies_v1", encrypted);
+      await env.USERS.put("youtube_cookies_updated", updated);
+      return new Response("updated", { status: 200, headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      console.error("cookie update failed", error?.message);
+      return new Response("cookie update failed", { status: 500 });
+    }
+  }
+  return new Response("method not allowed", { status: 405, headers: { allow: "GET, POST" } });
+}
+
 async function handleCookieDocument(msg, env) {
   const userId = String(msg.from?.id || "");
   if (!adminUsers(env).includes(userId)) {
@@ -181,12 +223,30 @@ async function handle(update, env) {
   }
 
   const msg = update.message;
-  if (!msg || typeof msg.text !== "string") return;
+  if (!msg) return;
+  if (msg.document) {
+    await handleCookieDocument(msg, env);
+    return;
+  }
+  if (typeof msg.text !== "string") return;
 
   const chatId = msg.chat.id;
   const userId = msg.from?.id;
   const text = msg.text.trim();
-  if (text.startsWith("/cookies_status")) {\n    if (!adminUsers(env).includes(String(userId))) { await tg(env, "sendMessage", { chat_id: chatId, text: "Нет доступа." }); return; }\n    const updated = env.USERS ? await env.USERS.get("youtube_cookies_updated") : null;\n    await tg(env, "sendMessage", { chat_id: chatId, text: updated ? `Cookies сохранены. Обновлено: ${updated}` : "Cookies ещё не загружены." });\n    return;\n  }\n  if (text.startsWith("/cookies")) {\n    await tg(env, "sendMessage", { chat_id: chatId, text: "Отправь документом файл cookies.txt в формате Netscape. Только владелец может обновлять Cookies." });\n    return;\n  }\n  if (text.startsWith("/id")) {
+  if (text.startsWith("/cookies_status")) {
+    if (!adminUsers(env).includes(String(userId))) {
+      await tg(env, "sendMessage", { chat_id: chatId, text: "Нет доступа." });
+      return;
+    }
+    const updated = env.USERS ? await env.USERS.get("youtube_cookies_updated") : null;
+    await tg(env, "sendMessage", { chat_id: chatId, text: updated ? `Cookies сохранены. Обновлено: ${updated}` : "Cookies ещё не загружены." });
+    return;
+  }
+  if (text.startsWith("/cookies")) {
+    await tg(env, "sendMessage", { chat_id: chatId, text: "Отправь документом файл cookies.txt в формате Netscape. Только владелец может обновлять Cookies." });
+    return;
+  }
+  if (text.startsWith("/id")) {
     await tg(env, "sendMessage", { chat_id: chatId, text: `Твой Telegram id: ${userId}` });
     return;
   }
@@ -323,6 +383,7 @@ async function handle(update, env) {
 }
 export default {
   async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname === "/internal/cookies") return handleInternalCookies(request, env);
     if (request.method !== "POST") return new Response("ok");
     if (request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
       return new Response("forbidden", { status: 403 });
