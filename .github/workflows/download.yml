@@ -22,7 +22,7 @@ on:
 
 # Один чат — одна загрузка за раз, остальные ждут в очереди
 concurrency:
-  group: dl-${{ inputs.chat_id }}
+  group: download-shared-cookie-jar
   cancel-in-progress: false
 
 permissions:
