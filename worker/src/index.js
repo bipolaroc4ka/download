@@ -116,6 +116,64 @@ async function handleCallback(query, env) {
   });
 }
 
+
+function b64(bytes) {
+  let s = "";
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function unb64(value) {
+  return Uint8Array.from(atob(value), c => c.charCodeAt(0));
+}
+async function cookieKey(env) {
+  const raw = unb64(env.COOKIE_ENCRYPTION_KEY || "");
+  if (raw.length !== 32) throw new Error("COOKIE_ENCRYPTION_KEY must be base64 for 32 random bytes");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function encryptCookies(env, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await cookieKey(env);
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value));
+  return JSON.stringify({ iv: b64(iv), data: b64(cipher), updatedAt: new Date().toISOString() });
+}
+async function decryptCookies(env, record) {
+  const item = JSON.parse(record);
+  const key = await cookieKey(env);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(item.iv) }, key, unb64(item.data));
+  return new TextDecoder().decode(plain);
+}
+function validCookieFile(value) {
+  return value.length > 100 && value.length < 2_000_000 &&
+    (value.includes("# Netscape HTTP Cookie File") || value.includes("# HTTP Cookie File")) &&
+    value.split(/\r?\n/).some(line => !line.startsWith("#") && line.split("\t").length >= 7);
+}
+async function handleCookieDocument(msg, env) {
+  const userId = String(msg.from?.id || "");
+  if (!adminUsers(env).includes(userId)) {
+    await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "Загружать Cookies может только владелец." });
+    return;
+  }
+  const doc = msg.document;
+  if (!doc || (doc.file_name || "").toLowerCase() !== "cookies.txt" || doc.file_size > 2_000_000) {
+    await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "Пришли файл именно cookies.txt размером до 2 МБ." });
+    return;
+  }
+  const meta = await tg(env, "getFile", { file_id: doc.file_id });
+  const filePath = meta?.result?.file_path;
+  if (!filePath) throw new Error("Telegram getFile failed");
+  const response = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`);
+  if (!response.ok) throw new Error("Telegram file download failed");
+  const cookies = await response.text();
+  if (!validCookieFile(cookies)) {
+    await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "Файл не похож на Netscape cookies.txt. Ничего не изменено." });
+    return;
+  }
+  const encrypted = await encryptCookies(env, cookies);
+  await env.USERS.put("youtube_cookies_v1", encrypted);
+  await env.USERS.put("youtube_cookies_updated", new Date().toISOString());
+  await tg(env, "sendMessage", { chat_id: msg.chat.id, text: "Cookies обновлены и сохранены в зашифрованном виде." });
+}
+
 async function handle(update, env) {
   if (update.callback_query) {
     await handleCallback(update.callback_query, env);
@@ -128,7 +186,7 @@ async function handle(update, env) {
   const chatId = msg.chat.id;
   const userId = msg.from?.id;
   const text = msg.text.trim();
-  if (text.startsWith("/id")) {
+  if (text.startsWith("/cookies_status")) {\n    if (!adminUsers(env).includes(String(userId))) { await tg(env, "sendMessage", { chat_id: chatId, text: "Нет доступа." }); return; }\n    const updated = env.USERS ? await env.USERS.get("youtube_cookies_updated") : null;\n    await tg(env, "sendMessage", { chat_id: chatId, text: updated ? `Cookies сохранены. Обновлено: ${updated}` : "Cookies ещё не загружены." });\n    return;\n  }\n  if (text.startsWith("/cookies")) {\n    await tg(env, "sendMessage", { chat_id: chatId, text: "Отправь документом файл cookies.txt в формате Netscape. Только владелец может обновлять Cookies." });\n    return;\n  }\n  if (text.startsWith("/id")) {
     await tg(env, "sendMessage", { chat_id: chatId, text: `Твой Telegram id: ${userId}` });
     return;
   }
