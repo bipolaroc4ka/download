@@ -103,7 +103,7 @@ def valid_cookie_file(value: str) -> bool:
     if "# Netscape HTTP Cookie File" not in value and "# HTTP Cookie File" not in value:
         return False
     for line in value.splitlines():
-        if not line or line.startswith("#"):
+        if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
             continue
         fields = line.split("\t")
         domain = fields[0].replace("#HttpOnly_", "")
