@@ -146,7 +146,7 @@ function validCookieFile(value) {
   if (typeof value !== "string" || value.length <= 100 || value.length >= 2_000_000) return false;
   if (!(value.includes("# Netscape HTTP Cookie File") || value.includes("# HTTP Cookie File"))) return false;
   return value.split(/\r?\n/).some((line) => {
-    if (!line || line.startsWith("#")) return false;
+    if (!line || (line.startsWith("#") && !line.startsWith("#HttpOnly_"))) return false;
     const fields = line.split("\t");
     const domain = fields[0].replace(/^#HttpOnly_/i, "");
     return fields.length >= 7 && /(^|\.)youtube\.com$/i.test(domain);
