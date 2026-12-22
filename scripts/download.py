@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -141,6 +142,60 @@ def save_cookies(cookies: str) -> bool:
     return True
 
 
+def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
+    """Re-encode an oversized video to fit Telegram's upload limit."""
+    target_bytes = int(MAX_MB * 1024 * 1024 * 0.94)  # leave headroom for Telegram
+    if not duration or duration <= 0:
+        raise TooBig("")
+
+    output = Path(workdir) / f"{path.stem}_telegram.mp4"
+    passlog = str(Path(workdir) / "ffmpeg_pass")
+    audio_bitrate = 96_000
+    last_size = path.stat().st_size
+
+    # Try progressively smaller dimensions; bitrate is recalculated from duration.
+    for height in (720, 480, 360):
+        total_bitrate = int(target_bytes * 8 / duration * 0.92)
+        video_bitrate = max(120_000, total_bitrate - audio_bitrate)
+        for attempt in range(3):
+            if output.exists():
+                output.unlink()
+            common = [
+                "ffmpeg", "-y", "-i", str(path),
+                "-map", "0:v:0", "-map", "0:a?",
+                "-vf", f"scale=-2:min({height},ih):force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-c:v", "libx264", "-preset", "veryfast",
+                "-b:v", str(video_bitrate), "-maxrate", str(video_bitrate),
+                "-bufsize", str(video_bitrate * 2),
+                "-c:a", "aac", "-b:a", str(audio_bitrate),
+                "-movflags", "+faststart",
+            ]
+            first_pass = subprocess.run(
+                common + ["-pass", "1", "-passlogfile", passlog, "-an", "-f", "mp4", "/dev/null"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            )
+            if first_pass.returncode != 0:
+                print("video compression failed during first pass")
+                break
+            second_pass = subprocess.run(
+                common + ["-pass", "2", "-passlogfile", passlog, str(output)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            )
+            if second_pass.returncode != 0 or not output.is_file():
+                print("video compression failed during second pass")
+                break
+
+            last_size = output.stat().st_size
+            if last_size <= target_bytes:
+                print(f"video compressed to {last_size / (1024 * 1024):.1f} MB")
+                return output
+
+            # Recalculate a lower bitrate based on the actual encoded size.
+            video_bitrate = max(100_000, int(video_bitrate * target_bytes / last_size * 0.90))
+
+    raise TooBig("")
+
+
 def download(url: str, workdir: str):
     max_bytes = MAX_MB * 1024 * 1024
     cookie_path = None
@@ -195,7 +250,7 @@ def download(url: str, workdir: str):
             if path is None:
                 raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
             if path.stat().st_size > max_bytes:
-                raise TooBig(info.get("title", ""))
+                path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
     finally:
         if cookie_path and original_cookies is not None and cookie_path.exists():
             try:
