@@ -250,6 +250,8 @@ def download(url: str, workdir: str):
             if path is None:
                 raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
             if path.stat().st_size > max_bytes:
+                if is_audio:
+                    raise TooBig(info.get("title", ""))
                 path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
     finally:
         if cookie_path and original_cookies is not None and cookie_path.exists():
