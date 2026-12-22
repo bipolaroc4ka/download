@@ -163,7 +163,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
             common = [
                 "ffmpeg", "-y", "-i", str(path),
                 "-map", "0:v:0", "-map", "0:a?",
-                "-vf", f"scale=-2:min({height},ih):force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-vf", f"scale=-2:min({height}\\,ih)",
                 "-c:v", "libx264", "-preset", "veryfast",
                 "-b:v", str(video_bitrate), "-maxrate", str(video_bitrate),
                 "-bufsize", str(video_bitrate * 2),
