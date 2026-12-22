@@ -223,7 +223,7 @@ def download(url: str, workdir: str):
         "no_warnings": True,
         "socket_timeout": 30,
         "retries": 3,
-        "max_filesize": max_bytes,
+        # Download first, then re-encode locally if the result exceeds Telegram's limit.
         "progress_hooks": [progress_hook],
         "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
     }
