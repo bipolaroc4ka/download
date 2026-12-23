@@ -323,7 +323,7 @@ async function handle(update, env) {
       chat_id: chatId,
       text:
         "Пришли ссылку на видео из YouTube, X (Twitter), Instagram или TikTok.\n" +
-        "Для YouTube можно выбрать видео или аудио (MP3).\\n" +
+        "Для YouTube можно выбрать видео или аудио (MP3).\n" +
         "Для X (Twitter) доступны видео и GIF-анимации.",
     });
     return;
