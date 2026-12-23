@@ -85,18 +85,22 @@ async function handleCallback(query, env) {
   const statusId = message?.message_id;
   const replyTo = message?.reply_to_message?.message_id;
   const url = (message?.text?.match(URL_RE) || [])[0]?.replace(/[.,)]+$/, "");
-  const mediaType = query.data === "dl:audio" ? "audio" : query.data === "dl:video" ? "video" : null;
+  const mediaType = query.data === "dl:audio" ? "audio"
+    : query.data === "dl:video" ? "video"
+    : query.data === "dl:animation" ? "animation" : null;
+  const hostname = url ? new URL(url).hostname.toLowerCase() : "";
+  const isX = hostname === "x.com" || hostname.endsWith(".x.com") || hostname === "twitter.com" || hostname.endsWith(".twitter.com");
 
-  if (!chatId || !statusId || !replyTo || !url || !mediaType || !isSupported(url)) {
+  if (!chatId || !statusId || !replyTo || !url || !mediaType || !isSupported(url) || (mediaType === "animation" && !isX)) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Не удалось определить ссылку или формат", show_alert: true });
     return;
   }
 
-  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: mediaType === "audio" ? "Готовлю аудио…" : "Готовлю видео…" });
+  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: mediaType === "audio" ? "Готовлю аудио…" : mediaType === "animation" ? "Готовлю GIF-анимацию…" : "Готовлю видео…" });
   await tg(env, "editMessageText", {
     chat_id: chatId,
     message_id: statusId,
-    text: mediaType === "audio" ? "🎵 Запускаю скачивание аудио…" : "🎬 Запускаю скачивание видео…",
+    text: mediaType === "audio" ? "🎵 Запускаю скачивание аудио…" : mediaType === "animation" ? "🎞️ Загружаю GIF-анимацию…" : "🎬 Запускаю скачивание видео…",
     reply_markup: { inline_keyboard: [] },
   });
 
@@ -111,7 +115,7 @@ async function handleCallback(query, env) {
     chat_id: chatId,
     message_id: statusId,
     text: ok
-      ? (mediaType === "audio" ? "🎵 Задача на скачивание аудио запущена…" : "🎬 Задача на скачивание видео запущена…")
+      ? (mediaType === "audio" ? "🎵 Задача на скачивание аудио запущена…" : mediaType === "animation" ? "🎞️ Задача на скачивание анимации запущена…" : "🎬 Задача на скачивание видео запущена…")
       : "Не удалось запустить загрузку. Проверь GH_TOKEN и GH_REPO в настройках Worker.",
   });
 }
@@ -357,9 +361,25 @@ async function handle(update, env) {
       continue;
     }
 
+    const isX = hostname === "x.com" || hostname.endsWith(".x.com") || hostname === "twitter.com" || hostname.endsWith(".twitter.com");
+    if (isX) {
+      await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: `Что скачать из X (Twitter)?\\n${url}`,
+        reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+        reply_markup: {
+          inline_keyboard: [[
+            { text: "🎬 Видео", callback_data: "dl:video" },
+            { text: "🎞️ GIF-анимацию", callback_data: "dl:animation" },
+          ]],
+        },
+      });
+      continue;
+    }
+
     const status = await tg(env, "sendMessage", {
       chat_id: chatId,
-      text: "📥 Ссылка принята.\n⏳ Передаю задачу на запуск…",
+      text: "📥 Ссылка принята.\\n⏳ Передаю задачу на запуск…",
       reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
     });
     const statusId = status?.result?.message_id;
