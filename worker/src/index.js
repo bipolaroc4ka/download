@@ -323,7 +323,8 @@ async function handle(update, env) {
       chat_id: chatId,
       text:
         "Пришли ссылку на видео из YouTube, X (Twitter), Instagram или TikTok.\n" +
-        "Для YouTube можно выбрать видео или аудио (MP3).",
+        "Для YouTube можно выбрать видео или аудио (MP3).\\n" +
+        "Для X (Twitter) доступны видео и GIF-анимации.",
     });
     return;
   }
@@ -365,7 +366,7 @@ async function handle(update, env) {
     if (isX) {
       await tg(env, "sendMessage", {
         chat_id: chatId,
-        text: `Что скачать из X (Twitter)?\\n${url}`,
+        text: `Что скачать из X (Twitter)?\n${url}`,
         reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
         reply_markup: {
           inline_keyboard: [[
