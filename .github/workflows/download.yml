@@ -16,7 +16,7 @@ on:
         description: Video URL
         required: true
       media_type:
-        description: Output type (video or audio)
+        description: Output type (video, audio or animation)
         required: false
         default: video
 
