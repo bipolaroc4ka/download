@@ -196,6 +196,24 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
     raise TooBig("")
 
 
+def make_animation(path: Path, workdir: str) -> Path:
+    """Prepare a silent H.264 MP4 that Telegram displays as a looping animation."""
+    output = Path(workdir) / f"{path.stem}_animation.mp4"
+    command = [
+        "ffmpeg", "-y", "-i", str(path),
+        "-map", "0:v:0", "-an",
+        "-vf", "scale='min(720,iw)':-2",
+        "-c:v", "libx264", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        str(output),
+    ]
+    result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0 or not output.is_file():
+        print("animation conversion failed")
+        raise yt_dlp.utils.DownloadError("Не удалось подготовить GIF-анимацию")
+    return output
+
+
 def download(url: str, workdir: str):
     max_bytes = MAX_MB * 1024 * 1024
     cookie_path = None
@@ -208,9 +226,15 @@ def download(url: str, workdir: str):
         cookie_path.write_text(original_cookies, encoding="utf-8")
 
     is_audio = MEDIA_TYPE == "audio"
+    is_animation = MEDIA_TYPE == "animation"
+    download_format = (
+        "bestaudio/best" if is_audio
+        else "bestvideo[acodec=none]/bestvideo/best" if is_animation
+        else "bestvideo*+bestaudio/best"
+    )
     opts = {
         "outtmpl": f"{workdir}/%(id)s.%(ext)s",
-        "format": "bestaudio/best" if is_audio else "bestvideo*+bestaudio/best",
+        "format": download_format,
         "js_runtimes": {"deno": {}},
         "merge_output_format": "mp4",
         "postprocessors": ([{
@@ -249,6 +273,8 @@ def download(url: str, workdir: str):
             path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
             if path is None:
                 raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+            if is_animation:
+                path = make_animation(path, workdir)
             if path.stat().st_size > max_bytes:
                 if is_audio:
                     raise TooBig(info.get("title", ""))
@@ -276,6 +302,16 @@ def send_media(path: Path, info: dict):
             "reply_parameters": reply,
         }
         method, field, status = "sendAudio", "audio", "📤 MP3 готов. Отправляю в Telegram…"
+    elif MEDIA_TYPE == "animation":
+        data = {
+            "chat_id": CHAT_ID,
+            "caption": caption,
+            "reply_parameters": reply,
+        }
+        for key in ("duration", "width", "height"):
+            if info.get(key):
+                data[key] = str(int(info[key]))
+        method, field, status = "sendAnimation", "animation", "📤 GIF-анимация готова. Отправляю в Telegram…"
     else:
         data = {
             "chat_id": CHAT_ID,
