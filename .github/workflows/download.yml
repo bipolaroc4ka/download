@@ -108,17 +108,17 @@ jobs:
               rm -rf "$FFMPEG_DIR"
               sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1 update
               sudo apt-get install -y --no-install-recommends ffmpeg
-              FFMPEG_PATH="$(command -v ffmpeg)"
-              FFPROBE_PATH="$(command -v ffprobe)"
-              mkdir -p "$FFMPEG_DIR/bin"
-              cp "$FFMPEG_PATH" "$FFMPEG_DIR/bin/ffmpeg"
-              cp "$FFPROBE_PATH" "$FFMPEG_DIR/bin/ffprobe"
+              FFMPEG_BIN_DIR="$(dirname "$(command -v ffmpeg)")"
+            else
+              FFMPEG_BIN_DIR="$FFMPEG_DIR/bin"
             fi
+          else
+            FFMPEG_BIN_DIR="$FFMPEG_DIR/bin"
           fi
 
-          echo "$FFMPEG_DIR/bin" >> "$GITHUB_PATH"
-          "$FFMPEG_DIR/bin/ffmpeg" -version | head -n 1
-          "$FFMPEG_DIR/bin/ffprobe" -version | head -n 1
+          echo "$FFMPEG_BIN_DIR" >> "$GITHUB_PATH"
+          "$FFMPEG_BIN_DIR/ffmpeg" -version | head -n 1
+          "$FFMPEG_BIN_DIR/ffprobe" -version | head -n 1
 
       # Keep yt-dlp current because media platforms frequently change.
       # pip cache speeds up reuse of unchanged packages and dependencies.
