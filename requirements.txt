@@ -1,0 +1,3 @@
+# Keep yt-dlp unpinned so platform fixes are picked up automatically.
+yt-dlp[default]
+requests
