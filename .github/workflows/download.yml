@@ -46,19 +46,79 @@ jobs:
         with:
           deno-version: v2.x
 
-      # Avoid a slow apt index refresh on every fresh runner.
-      # The runner image normally has usable package indexes; refresh only if needed.
+      # Cache a self-contained FFmpeg build so normal runs do not depend on Ubuntu apt.
+      # Bump the cache key suffix to deliberately refresh the FFmpeg build.
+      - name: Restore FFmpeg cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/ffmpeg
+          key: ffmpeg-btbn-linux64-gpl-v1
+
       - name: Ensure FFmpeg is available
+        timeout-minutes: 5
         run: |
-          if command -v ffmpeg >/dev/null 2>&1; then
-            echo "Using preinstalled FFmpeg: $(ffmpeg -version | head -n 1)"
+          set -euo pipefail
+
+          FFMPEG_DIR="$GITHUB_WORKSPACE/.cache/ffmpeg"
+          mkdir -p "$FFMPEG_DIR/bin"
+
+          ffmpeg_is_usable() {
+            [ -x "$FFMPEG_DIR/bin/ffmpeg" ] &&
+            [ -x "$FFMPEG_DIR/bin/ffprobe" ] &&
+            "$FFMPEG_DIR/bin/ffmpeg" -version >/dev/null 2>&1 &&
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libx264' &&
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libmp3lame' &&
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -Eq '[[:space:]]aac[[:space:]]'
+          }
+
+          if ffmpeg_is_usable; then
+            echo "Using cached FFmpeg: $("$FFMPEG_DIR/bin/ffmpeg" -version | head -n 1)"
           else
-            if ! sudo apt-get install -y --no-install-recommends ffmpeg; then
-              echo "FFmpeg install failed with the existing package indexes; refreshing indexes once."
+            echo "No valid FFmpeg cache found; downloading a static GPL build."
+            rm -rf "$FFMPEG_DIR"
+            mkdir -p "$FFMPEG_DIR/bin"
+            TMP_DIR="$(mktemp -d)"
+            ARCHIVE="$TMP_DIR/ffmpeg.tar.xz"
+            CHECKSUMS="$TMP_DIR/checksums.sha256"
+            ASSET="ffmpeg-master-latest-linux64-gpl.tar.xz"
+            BASE_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+
+            if curl -fL --retry 2 --connect-timeout 20 --max-time 180 "$BASE_URL/$ASSET" -o "$ARCHIVE" &&
+               curl -fL --retry 2 --connect-timeout 20 --max-time 45 "$BASE_URL/checksums.sha256" -o "$CHECKSUMS"; then
+              EXPECTED="$(awk -v asset="$ASSET" '$2 == asset || $2 == "*" asset {print $1; exit}' "$CHECKSUMS")"
+              if [ -n "$EXPECTED" ]; then
+                echo "$EXPECTED  $ARCHIVE" | sha256sum -c -
+                tar -xJf "$ARCHIVE" -C "$TMP_DIR"
+                FFMPEG_BIN="$(find "$TMP_DIR" -type f -path '*/bin/ffmpeg' -print -quit)"
+                FFPROBE_BIN="$(find "$TMP_DIR" -type f -path '*/bin/ffprobe' -print -quit)"
+                if [ -n "$FFMPEG_BIN" ] && [ -n "$FFPROBE_BIN" ]; then
+                  install -m 0755 "$FFMPEG_BIN" "$FFMPEG_DIR/bin/ffmpeg"
+                  install -m 0755 "$FFPROBE_BIN" "$FFMPEG_DIR/bin/ffprobe"
+                fi
+              else
+                echo "Could not find the archive checksum in the release manifest."
+              fi
+            else
+              echo "Static FFmpeg download failed."
+            fi
+            rm -rf "$TMP_DIR"
+
+            if ! ffmpeg_is_usable; then
+              echo "Static FFmpeg unavailable or missing required encoders; falling back to Ubuntu packages."
+              rm -rf "$FFMPEG_DIR"
               sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1 update
               sudo apt-get install -y --no-install-recommends ffmpeg
+              FFMPEG_PATH="$(command -v ffmpeg)"
+              FFPROBE_PATH="$(command -v ffprobe)"
+              mkdir -p "$FFMPEG_DIR/bin"
+              cp "$FFMPEG_PATH" "$FFMPEG_DIR/bin/ffmpeg"
+              cp "$FFPROBE_PATH" "$FFMPEG_DIR/bin/ffprobe"
             fi
           fi
+
+          echo "$FFMPEG_DIR/bin" >> "$GITHUB_PATH"
+          "$FFMPEG_DIR/bin/ffmpeg" -version | head -n 1
+          "$FFMPEG_DIR/bin/ffprobe" -version | head -n 1
 
       # Keep yt-dlp current because media platforms frequently change.
       # pip cache speeds up reuse of unchanged packages and dependencies.
