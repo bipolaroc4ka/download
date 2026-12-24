@@ -66,9 +66,9 @@ jobs:
             [ -x "$FFMPEG_DIR/bin/ffmpeg" ] &&
             [ -x "$FFMPEG_DIR/bin/ffprobe" ] &&
             "$FFMPEG_DIR/bin/ffmpeg" -version >/dev/null 2>&1 &&
-            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libx264' &&
-            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libmp3lame' &&
-            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -Eq '[[:space:]]aac[[:space:]]'
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep 'libx264' >/dev/null &&
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep 'libmp3lame' >/dev/null &&
+            "$FFMPEG_DIR/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -E '[[:space:]]aac[[:space:]]' >/dev/null
           }
 
           if ffmpeg_is_usable; then
