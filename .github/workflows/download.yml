@@ -46,15 +46,18 @@ jobs:
         with:
           deno-version: v2.x
 
-      # GitHub runner images may already contain FFmpeg.
-      # Install it only as a fallback instead of updating apt on every run.
+      # Avoid a slow apt index refresh on every fresh runner.
+      # The runner image normally has usable package indexes; refresh only if needed.
       - name: Ensure FFmpeg is available
         run: |
           if command -v ffmpeg >/dev/null 2>&1; then
             echo "Using preinstalled FFmpeg: $(ffmpeg -version | head -n 1)"
           else
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
+            if ! sudo apt-get install -y --no-install-recommends ffmpeg; then
+              echo "FFmpeg install failed with the existing package indexes; refreshing indexes once."
+              sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1 update
+              sudo apt-get install -y --no-install-recommends ffmpeg
+            fi
           fi
 
       # Keep yt-dlp current because media platforms frequently change.
