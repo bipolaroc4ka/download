@@ -20,7 +20,8 @@ on:
         required: false
         default: video
 
-# Один чат — одна загрузка за раз, остальные ждут в очереди
+# Shared YouTube cookie jar must remain serialized.
+# Other download behavior is intentionally unchanged.
 concurrency:
   group: download-shared-cookie-jar
   cancel-in-progress: false
@@ -38,19 +39,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - name: Install FFmpeg
+      # GitHub runner images may already contain FFmpeg.
+      # Install it only as a fallback instead of updating apt on every run.
+      - name: Ensure FFmpeg is available
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "Using preinstalled FFmpeg: $(ffmpeg -version | head -n 1)"
+          else
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
 
-      # Всегда свежий yt-dlp: площадки часто меняются, кеш тут вреден
-      - name: Install yt-dlp
-        run: pip install -U "yt-dlp[default]" requests
+      # Keep yt-dlp current because media platforms frequently change.
+      # pip cache speeds up reuse of unchanged packages and dependencies.
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade --disable-pip-version-check -r requirements.txt
 
       - name: Download and send
         env:
