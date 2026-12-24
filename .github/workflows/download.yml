@@ -73,6 +73,7 @@ jobs:
 
           if ffmpeg_is_usable; then
             echo "Using cached FFmpeg: $("$FFMPEG_DIR/bin/ffmpeg" -version | head -n 1)"
+            FFMPEG_BIN_DIR="$FFMPEG_DIR/bin"
           else
             echo "No valid FFmpeg cache found; downloading a static GPL build."
             rm -rf "$FFMPEG_DIR"
@@ -112,8 +113,6 @@ jobs:
             else
               FFMPEG_BIN_DIR="$FFMPEG_DIR/bin"
             fi
-          else
-            FFMPEG_BIN_DIR="$FFMPEG_DIR/bin"
           fi
 
           echo "$FFMPEG_BIN_DIR" >> "$GITHUB_PATH"
