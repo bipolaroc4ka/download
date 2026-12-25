@@ -196,6 +196,35 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
     raise TooBig("")
 
 
+
+def normalize_video(path: Path, workdir: str) -> Path:
+    """Convert regular videos to an iPhone-friendly MP4 (H.264 + AAC)."""
+    output = Path(workdir) / f"{path.stem}_iphone.mp4"
+    command = [
+        "ffmpeg", "-y", "-i", str(path),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-map_metadata", "0", "-map_chapters", "-1",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-pix_fmt", "yuv420p", "-tag:v", "avc1",
+        "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+        "-movflags", "+faststart",
+        str(output),
+    ]
+    result = subprocess.run(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+        print("iPhone-compatible video conversion failed")
+        if result.stderr:
+            print(safe(result.stderr[-1200:]))
+        raise yt_dlp.utils.DownloadError("Не удалось подготовить совместимое с iPhone видео")
+    print(
+        f"video normalized for iPhone: H.264/AAC, "
+        f"{output.stat().st_size / (1024 * 1024):.1f} MB"
+    )
+    return output
+
+
 def make_animation(path: Path, workdir: str) -> Path:
     """Prepare a silent H.264 MP4 that Telegram displays as a looping animation."""
     output = Path(workdir) / f"{path.stem}_animation.mp4"
@@ -275,6 +304,8 @@ def download(url: str, workdir: str):
                 raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
             if is_animation:
                 path = make_animation(path, workdir)
+            elif not is_audio:
+                path = normalize_video(path, workdir)
             if path.stat().st_size > max_bytes:
                 if is_audio:
                     raise TooBig(info.get("title", ""))
