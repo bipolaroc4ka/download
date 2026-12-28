@@ -300,29 +300,29 @@ def download(url: str, workdir: str):
                 info = ydl.extract_info(url, download=True)
 
         if info is None:
-                raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
-            if "entries" in info:
-                info = next(iter(info["entries"]), None) or info
-            downloads = info.get("requested_downloads") or []
-            candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
-            if info.get("_filename"):
-                candidates.append(Path(info["_filename"]))
-            files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
+            raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
+        if "entries" in info:
+            info = next(iter(info["entries"]), None) or info
+        downloads = info.get("requested_downloads") or []
+        candidates = [Path(item["filepath"]) for item in downloads if item.get("filepath")]
+        if info.get("_filename"):
+            candidates.append(Path(info["_filename"]))
+        files = list(Path(workdir).glob(f"{info.get('id', '*')}.*"))
+        if is_audio:
+            candidates = [item for item in files if item.suffix.lower() == ".mp3"] + candidates
+        else:
+            candidates += files
+        path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
+        if path is None:
+            raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+        if is_animation:
+            path = make_animation(path, workdir)
+        elif not is_audio:
+            path = normalize_video(path, workdir)
+        if path.stat().st_size > max_bytes:
             if is_audio:
-                candidates = [item for item in files if item.suffix.lower() == ".mp3"] + candidates
-            else:
-                candidates += files
-            path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
-            if path is None:
-                raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
-            if is_animation:
-                path = make_animation(path, workdir)
-            elif not is_audio:
-                path = normalize_video(path, workdir)
-            if path.stat().st_size > max_bytes:
-                if is_audio:
-                    raise TooBig(info.get("title", ""))
-                path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
+                raise TooBig(info.get("title", ""))
+            path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
     finally:
         if cookie_path and original_cookies is not None and cookie_path.exists():
             try:
