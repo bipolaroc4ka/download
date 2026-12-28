@@ -166,6 +166,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                 "-map", "0:v:0", "-map", "0:a?",
                 "-vf", f"scale=-2:min({height}\\,ih)",
                 "-c:v", "libx264", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-tag:v", "avc1",
                 "-b:v", str(video_bitrate), "-maxrate", str(video_bitrate),
                 "-bufsize", str(video_bitrate * 2),
                 "-c:a", "aac", "-b:a", str(audio_bitrate),
@@ -377,7 +378,13 @@ def download(url: str, workdir: str):
         if is_animation:
             path = make_animation(path, workdir)
         elif not is_audio:
-            path = normalize_video(path, workdir)
+            # Oversized originals can be encoded directly to the final Telegram/iPhone
+            # format. Avoid a full intermediate normalization pass followed by another
+            # full compression pass.
+            if path.stat().st_size > max_bytes:
+                path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
+            else:
+                path = normalize_video(path, workdir)
         if path.stat().st_size > max_bytes:
             if is_audio:
                 raise TooBig(info.get("title", ""))
