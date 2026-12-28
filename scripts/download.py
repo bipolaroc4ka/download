@@ -338,11 +338,13 @@ def download(url: str, workdir: str):
         "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
     }
     try:
+        download_started = time.monotonic()
         try:
             # YouTube: try without cookies first; most public and unlisted videos
             # do not need authentication and may work better without a cookie jar.
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
+            print(f"download stage completed in {time.monotonic() - download_started:.1f}s (without cookies)")
         except yt_dlp.utils.DownloadError as first_error:
             if not is_youtube:
                 raise
@@ -355,6 +357,7 @@ def download(url: str, workdir: str):
                 retry_opts["cookiefile"] = str(cookie_path)
                 with yt_dlp.YoutubeDL(retry_opts) as ydl:
                     info = ydl.extract_info(url, download=True)
+                print(f"download stage completed in {time.monotonic() - download_started:.1f}s (with cookies)")
             except Exception as cookie_retry_error:
                 print("YouTube retry with cookies failed:", safe(str(cookie_retry_error))[:300])
                 raise first_error
@@ -375,6 +378,9 @@ def download(url: str, workdir: str):
         path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
         if path is None:
             raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+        processing_started = time.monotonic()
+        source_size_mb = path.stat().st_size / (1024 * 1024)
+        print(f"source file ready: {source_size_mb:.1f} MB")
         if is_animation:
             path = make_animation(path, workdir)
         elif not is_audio:
@@ -389,6 +395,10 @@ def download(url: str, workdir: str):
             if is_audio:
                 raise TooBig(info.get("title", ""))
             path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
+        print(
+            f"media processing completed in {time.monotonic() - processing_started:.1f}s; "
+            f"final file: {path.stat().st_size / (1024 * 1024):.1f} MB"
+        )
     finally:
         if cookie_path and original_cookies is not None and cookie_path.exists():
             try:
@@ -435,10 +445,15 @@ def send_media(path: Path, info: dict):
         method, field, status = "sendVideo", "video", "📤 Видео скачано. Отправляю в Telegram…"
 
     set_status(status)
+    upload_started = time.monotonic()
     with open(path, "rb") as file:
         response = requests.post(f"{API}/{method}", data=data, files={field: file}, timeout=900)
     if not response.ok:
         raise RuntimeError(f"telegram {method} {response.status_code}: {response.text[:200]}")
+    print(
+        f"telegram upload completed in {time.monotonic() - upload_started:.1f}s "
+        f"({path.stat().st_size / (1024 * 1024):.1f} MB)"
+    )
 
 
 def main() -> int:
@@ -450,10 +465,12 @@ def main() -> int:
         return 1
 
     workdir = tempfile.mkdtemp(prefix="dl_")
+    run_started = time.monotonic()
     try:
         set_status("🔎 Получаю информацию о видео…")
         path, info = download(URL, workdir)
         send_media(path, info)
+        print(f"total job runtime: {time.monotonic() - run_started:.1f}s")
         tg("deleteMessage", chat_id=CHAT_ID, message_id=STATUS_ID)
         return 0
     except TooBig:
