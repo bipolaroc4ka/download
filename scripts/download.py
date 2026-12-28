@@ -249,10 +249,6 @@ def download(url: str, workdir: str):
     original_cookies = None
     host = (urlparse(url).hostname or "").lower()
     is_youtube = host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
-    if is_youtube:
-        original_cookies = fetch_cookies()
-        cookie_path = Path(workdir) / "cookies.txt"
-        cookie_path.write_text(original_cookies, encoding="utf-8")
 
     is_audio = MEDIA_TYPE == "audio"
     is_animation = MEDIA_TYPE == "animation"
@@ -280,24 +276,27 @@ def download(url: str, workdir: str):
         "progress_hooks": [progress_hook],
         "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_MIN * 60}"),
     }
-    if cookie_path:
-        opts["cookiefile"] = str(cookie_path)
-
     try:
         try:
+            # YouTube: try without cookies first; most public and unlisted videos
+            # do not need authentication and may work better without a cookie jar.
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
-        except yt_dlp.utils.DownloadError as exc:
-            # Some YouTube responses fail to expose PLAYER_JS_URL when authenticated.
-            # Retry public/unlisted videos once without cookies; private videos will
-            # still require the authenticated attempt above.
-            if not (is_youtube and cookie_path and "No player URL available" in str(exc)):
+        except yt_dlp.utils.DownloadError as first_error:
+            if not is_youtube:
                 raise
-            print("YouTube player URL missing with cookies; retrying once without cookies")
-            retry_opts = dict(opts)
-            retry_opts.pop("cookiefile", None)
-            with yt_dlp.YoutubeDL(retry_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+            print("YouTube download without cookies failed; trying once with cookies")
+            try:
+                original_cookies = fetch_cookies()
+                cookie_path = Path(workdir) / "cookies.txt"
+                cookie_path.write_text(original_cookies, encoding="utf-8")
+                retry_opts = dict(opts)
+                retry_opts["cookiefile"] = str(cookie_path)
+                with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+            except Exception as cookie_retry_error:
+                print("YouTube retry with cookies failed:", safe(str(cookie_retry_error))[:300])
+                raise first_error
 
         if info is None:
             raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
