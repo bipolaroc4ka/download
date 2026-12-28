@@ -202,7 +202,62 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
 
 
 def normalize_video(path: Path, workdir: str) -> Path:
-    """Convert regular videos to an iPhone-friendly MP4 (H.264 + AAC)."""
+    """Prepare an iPhone-friendly MP4, avoiding video re-encoding when possible."""
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=format_name:stream=codec_type,codec_name,pix_fmt",
+            "-of", "json", str(path),
+        ],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if probe.returncode == 0:
+        try:
+            metadata = __import__("json").loads(probe.stdout)
+            streams = metadata.get("streams", [])
+            video = next((s for s in streams if s.get("codec_type") == "video"), {})
+            audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+            formats = set((metadata.get("format", {}).get("format_name") or "").split(","))
+            video_copy_ok = video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p"
+            audio_copy_ok = audio is None or audio.get("codec_name") == "aac"
+            mp4_container = bool(formats.intersection({"mov", "mp4", "m4a", "3gp", "3g2", "mj2"}))
+
+            # Already compatible: do not spend CPU cycles encoding it again.
+            if video_copy_ok and audio_copy_ok and mp4_container:
+                print("video already iPhone-compatible; skipped normalization")
+                return path
+
+            # H.264/yuv420p can be copied without quality loss. Only convert audio
+            # when needed, or remux when the source container is not MP4-compatible.
+            if video_copy_ok:
+                output = Path(workdir) / f"{path.stem}_iphone.mp4"
+                command = [
+                    "ffmpeg", "-y", "-i", str(path),
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-map_metadata", "0", "-map_chapters", "-1",
+                    "-c:v", "copy",
+                ]
+                if audio_copy_ok:
+                    command += ["-c:a", "copy"]
+                else:
+                    command += ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
+                command += ["-tag:v", "avc1", "-movflags", "+faststart", str(output)]
+                result = subprocess.run(
+                    command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                )
+                if result.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+                    print(
+                        "video remuxed for iPhone without video re-encoding: "
+                        f"{output.stat().st_size / (1024 * 1024):.1f} MB"
+                    )
+                    return output
+                print("lossless video remux failed; falling back to full conversion")
+                if result.stderr:
+                    print(safe(result.stderr[-1200:]))
+
+        except (ValueError, TypeError, StopIteration) as exc:
+            print("video compatibility probe could not be parsed:", type(exc).__name__)
+
     output = Path(workdir) / f"{path.stem}_iphone.mp4"
     command = [
         "ffmpeg", "-y", "-i", str(path),
