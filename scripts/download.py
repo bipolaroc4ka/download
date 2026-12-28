@@ -175,14 +175,18 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
             if first_pass.returncode != 0:
-                print("video compression failed during first pass")
+                print(f"video compression first pass failed (height={height}, bitrate={video_bitrate})")
+                if first_pass.stderr:
+                    print(safe(first_pass.stderr[-2500:]))
                 break
             second_pass = subprocess.run(
                 common + ["-pass", "2", "-passlogfile", passlog, str(output)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
             if second_pass.returncode != 0 or not output.is_file():
-                print("video compression failed during second pass")
+                print(f"video compression second pass failed (height={height}, bitrate={video_bitrate}, exit={second_pass.returncode})")
+                if second_pass.stderr:
+                    print(safe(second_pass.stderr[-3500:]))
                 break
 
             last_size = output.stat().st_size
