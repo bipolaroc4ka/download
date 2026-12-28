@@ -1,4 +1,5 @@
 """Download a video with yt-dlp and send it to Telegram with live progress."""
+import json
 import os
 import re
 import shutil
@@ -213,7 +214,7 @@ def normalize_video(path: Path, workdir: str) -> Path:
     )
     if probe.returncode == 0:
         try:
-            metadata = __import__("json").loads(probe.stdout)
+            metadata = json.loads(probe.stdout)
             streams = metadata.get("streams", [])
             video = next((s for s in streams if s.get("codec_type") == "video"), {})
             audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
