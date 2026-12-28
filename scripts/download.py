@@ -161,6 +161,10 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
         for attempt in range(3):
             if output.exists():
                 output.unlink()
+            print(
+                f"compression attempt: height<={height}, pass={attempt + 1}, "
+                f"video_bitrate={video_bitrate / 1000:.0f} kbps"
+            )
             common = [
                 "ffmpeg", "-y", "-i", str(path),
                 "-map", "0:v:0", "-map", "0:a?",
@@ -172,19 +176,23 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                 "-c:a", "aac", "-b:a", str(audio_bitrate),
                 "-movflags", "+faststart",
             ]
+            pass_started = time.monotonic()
             first_pass = subprocess.run(
                 common + ["-pass:v", "1", "-passlogfile", passlog, "-an", "-f", "mp4", "/dev/null"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
+            print(f"compression first pass completed in {time.monotonic() - pass_started:.1f}s")
             if first_pass.returncode != 0:
                 print(f"video compression first pass failed (height={height}, bitrate={video_bitrate})")
                 if first_pass.stderr:
                     print(safe(first_pass.stderr[-2500:]))
                 break
+            pass_started = time.monotonic()
             second_pass = subprocess.run(
                 common + ["-pass:v", "2", "-passlogfile", passlog, str(output)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
+            print(f"compression second pass completed in {time.monotonic() - pass_started:.1f}s")
             if second_pass.returncode != 0 or not output.is_file():
                 print(f"video compression second pass failed (height={height}, bitrate={video_bitrate}, exit={second_pass.returncode})")
                 if second_pass.stderr:
@@ -381,6 +389,12 @@ def download(url: str, workdir: str):
         processing_started = time.monotonic()
         source_size_mb = path.stat().st_size / (1024 * 1024)
         print(f"source file ready: {source_size_mb:.1f} MB")
+        print(
+            "source media: "
+            f"{int(info.get('width') or 0)}x{int(info.get('height') or 0)}, "
+            f"{float(info.get('duration') or 0):.1f}s, "
+            f"format={info.get('format_id') or 'unknown'}"
+        )
         if is_animation:
             path = make_animation(path, workdir)
         elif not is_audio:
@@ -450,9 +464,11 @@ def send_media(path: Path, info: dict):
         response = requests.post(f"{API}/{method}", data=data, files={field: file}, timeout=900)
     if not response.ok:
         raise RuntimeError(f"telegram {method} {response.status_code}: {response.text[:200]}")
+    upload_seconds = time.monotonic() - upload_started
+    upload_mb = path.stat().st_size / (1024 * 1024)
     print(
-        f"telegram upload completed in {time.monotonic() - upload_started:.1f}s "
-        f"({path.stat().st_size / (1024 * 1024):.1f} MB)"
+        f"telegram upload completed in {upload_seconds:.1f}s "
+        f"({upload_mb:.1f} MB, {upload_mb / max(upload_seconds, 0.001):.2f} MB/s)"
     )
 
 
