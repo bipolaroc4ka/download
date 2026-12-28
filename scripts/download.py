@@ -171,7 +171,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                 "-movflags", "+faststart",
             ]
             first_pass = subprocess.run(
-                common + ["-pass", "1", "-passlogfile", passlog, "-an", "-f", "mp4", "/dev/null"],
+                common + ["-pass:v", "1", "-passlogfile", passlog, "-an", "-f", "mp4", "/dev/null"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
             if first_pass.returncode != 0:
@@ -180,7 +180,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                     print(safe(first_pass.stderr[-2500:]))
                 break
             second_pass = subprocess.run(
-                common + ["-pass", "2", "-passlogfile", passlog, str(output)],
+                common + ["-pass:v", "2", "-passlogfile", passlog, str(output)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
             if second_pass.returncode != 0 or not output.is_file():
