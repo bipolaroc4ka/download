@@ -284,9 +284,22 @@ def download(url: str, workdir: str):
         opts["cookiefile"] = str(cookie_path)
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            if info is None:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            # Some YouTube responses fail to expose PLAYER_JS_URL when authenticated.
+            # Retry public/unlisted videos once without cookies; private videos will
+            # still require the authenticated attempt above.
+            if not (is_youtube and cookie_path and "No player URL available" in str(exc)):
+                raise
+            print("YouTube player URL missing with cookies; retrying once without cookies")
+            retry_opts = dict(opts)
+            retry_opts.pop("cookiefile", None)
+            with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+
+        if info is None:
                 raise yt_dlp.utils.DownloadError("Видео слишком длинное или это прямой эфир")
             if "entries" in info:
                 info = next(iter(info["entries"]), None) or info
