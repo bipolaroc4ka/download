@@ -211,6 +211,29 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
 
 
 
+def probe_duration(path: Path) -> float:
+    """Read media duration from the downloaded file when yt-dlp metadata is missing."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=duration:stream=duration", "-of", "json", str(path),
+        ],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode != 0:
+        print("duration probe failed:", safe(result.stderr[-800:]))
+        return 0.0
+    try:
+        metadata = json.loads(result.stdout)
+        durations = [metadata.get("format", {}).get("duration")]
+        durations.extend(stream.get("duration") for stream in metadata.get("streams", []))
+        valid = [float(value) for value in durations if value not in (None, "", "N/A") and float(value) > 0]
+        return max(valid, default=0.0)
+    except (ValueError, TypeError):
+        print("duration probe returned invalid metadata")
+        return 0.0
+
+
 def normalize_video(path: Path, workdir: str) -> Path:
     """Prepare an iPhone-friendly MP4, avoiding video re-encoding when possible."""
     probe = subprocess.run(
@@ -386,6 +409,14 @@ def download(url: str, workdir: str):
         path = next((item for item in candidates if item.is_file() and item.suffix not in (".part", ".ytdl")), None)
         if path is None:
             raise yt_dlp.utils.DownloadError("Не удалось найти скачанный видеофайл")
+        media_duration = float(info.get("duration") or 0)
+        if media_duration <= 0:
+            media_duration = probe_duration(path)
+            if media_duration > 0:
+                info["duration"] = media_duration
+                print(f"duration recovered from media file: {media_duration:.1f}s")
+            else:
+                print("media duration unavailable from both yt-dlp and ffprobe")
         processing_started = time.monotonic()
         source_size_mb = path.stat().st_size / (1024 * 1024)
         print(f"source file ready: {source_size_mb:.1f} MB")
@@ -402,13 +433,13 @@ def download(url: str, workdir: str):
             # format. Avoid a full intermediate normalization pass followed by another
             # full compression pass.
             if path.stat().st_size > max_bytes:
-                path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
+                path = compress_to_limit(path, media_duration, workdir)
             else:
                 path = normalize_video(path, workdir)
         if path.stat().st_size > max_bytes:
             if is_audio:
                 raise TooBig(info.get("title", ""))
-            path = compress_to_limit(path, float(info.get("duration") or 0), workdir)
+            path = compress_to_limit(path, media_duration, workdir)
         print(
             f"media processing completed in {time.monotonic() - processing_started:.1f}s; "
             f"final file: {path.stat().st_size / (1024 * 1024):.1f} MB"
