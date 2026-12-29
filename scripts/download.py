@@ -143,7 +143,7 @@ def save_cookies(cookies: str) -> bool:
     return True
 
 
-def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
+def compress_to_limit(path: Path, duration: float, workdir: str, source_height: int = 0) -> Path:
     """Re-encode an oversized video to fit Telegram's upload limit."""
     target_bytes = int(MAX_MB * 1024 * 1024 * 0.98)  # use most of the limit while keeping upload headroom
     if not duration or duration <= 0:
@@ -153,11 +153,34 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
     passlog = str(Path(workdir) / "ffmpeg_pass")
     audio_bitrate = 96_000
     last_size = path.stat().st_size
+    total_bitrate = int(target_bytes * 8 / duration * 0.96)
+    video_bitrate = max(120_000, total_bitrate - audio_bitrate)
 
-    # Try progressively smaller dimensions; bitrate is recalculated from duration.
-    for height in (720, 480, 360):
-        total_bitrate = int(target_bytes * 8 / duration * 0.96)
-        video_bitrate = max(120_000, total_bitrate - audio_bitrate)
+    # Pick the highest useful resolution for the available bitrate. Higher
+    # resolutions at low bitrates can look worse than a clean downscaled image.
+    if video_bitrate >= 3_500_000:
+        preferred_height = 1080
+    elif video_bitrate >= 1_400_000:
+        preferred_height = 720
+    elif video_bitrate >= 650_000:
+        preferred_height = 480
+    else:
+        preferred_height = 360
+
+    source_height = int(source_height or 720)
+    candidate_heights = [h for h in (1080, 720, 480, 360) if h <= source_height]
+    heights = [h for h in candidate_heights if h <= preferred_height]
+    if not heights:
+        heights = candidate_heights[-1:] or [360]
+    print(
+        f"adaptive resolution: source_height={source_height}, "
+        f"video_bitrate={video_bitrate / 1000:.0f} kbps, "
+        f"preferred_height<={heights[0]}"
+    )
+
+    # If an encode is still too large, lower the bitrate and retry before
+    # falling back to the next smaller resolution.
+    for height in heights:
         for attempt in range(3):
             if output.exists():
                 output.unlink()
@@ -433,13 +456,13 @@ def download(url: str, workdir: str):
             # format. Avoid a full intermediate normalization pass followed by another
             # full compression pass.
             if path.stat().st_size > max_bytes:
-                path = compress_to_limit(path, media_duration, workdir)
+                path = compress_to_limit(path, media_duration, workdir, int(info.get('height') or 0))
             else:
                 path = normalize_video(path, workdir)
         if path.stat().st_size > max_bytes:
             if is_audio:
                 raise TooBig(info.get("title", ""))
-            path = compress_to_limit(path, media_duration, workdir)
+            path = compress_to_limit(path, media_duration, workdir, int(info.get('height') or 0))
         print(
             f"media processing completed in {time.monotonic() - processing_started:.1f}s; "
             f"final file: {path.stat().st_size / (1024 * 1024):.1f} MB"
