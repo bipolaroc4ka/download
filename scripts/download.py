@@ -145,7 +145,7 @@ def save_cookies(cookies: str) -> bool:
 
 def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
     """Re-encode an oversized video to fit Telegram's upload limit."""
-    target_bytes = int(MAX_MB * 1024 * 1024 * 0.94)  # leave headroom for Telegram
+    target_bytes = int(MAX_MB * 1024 * 1024 * 0.98)  # use most of the limit while keeping upload headroom
     if not duration or duration <= 0:
         raise TooBig("")
 
@@ -156,7 +156,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
 
     # Try progressively smaller dimensions; bitrate is recalculated from duration.
     for height in (720, 480, 360):
-        total_bitrate = int(target_bytes * 8 / duration * 0.92)
+        total_bitrate = int(target_bytes * 8 / duration * 0.96)
         video_bitrate = max(120_000, total_bitrate - audio_bitrate)
         for attempt in range(3):
             if output.exists():
@@ -169,7 +169,7 @@ def compress_to_limit(path: Path, duration: float, workdir: str) -> Path:
                 "ffmpeg", "-y", "-i", str(path),
                 "-map", "0:v:0", "-map", "0:a?",
                 "-vf", f"scale=-2:min({height}\\,ih)",
-                "-c:v", "libx264", "-preset", "veryfast",
+                "-c:v", "libx264", "-preset", "medium",
                 "-pix_fmt", "yuv420p", "-tag:v", "avc1",
                 "-b:v", str(video_bitrate), "-maxrate", str(video_bitrate),
                 "-bufsize", str(video_bitrate * 2),
